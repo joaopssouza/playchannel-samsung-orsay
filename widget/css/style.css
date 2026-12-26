@@ -29,6 +29,26 @@ img { border: 0; }
 
 .focused { border-color: #7fb6ea !important; }
 
+/* Botoes coloridos do controle Samsung (A=vermelho, B=verde, C=amarelo, D=azul) */
+.ckey {
+    display: inline-block;
+    width: 22px;
+    height: 22px;
+    line-height: 22px;
+    text-align: center;
+    font-size: 13px;
+    font-weight: bold;
+    border-radius: 11px;
+    margin: 0 5px 0 12px;
+    vertical-align: middle;
+}
+.ckey-first { margin-left: 0; }
+.ckey-a { background: #d9363e; color: #ffffff; }
+.ckey-b { background: #2ea043; color: #ffffff; }
+.ckey-c { background: #e5b822; color: #0b0d12; }
+.ckey-d { background: #2f81f7; color: #ffffff; }
+.cbar { font-size: 15px; line-height: 24px; color: #c9d6e6; white-space: nowrap; overflow: hidden; }
+
 /* ===================== LOGIN ===================== */
 #loginScreen {
     position: absolute;
@@ -143,16 +163,16 @@ img { border: 0; }
     width: 280px; height: 720px;
     background: #07080b;
 }
-#sideLogo { position: absolute; left: 35px; top: 40px; width: 210px; height: 89px; }
-#menuList { position: absolute; left: 0; top: 168px; width: 280px; }
+#sideLogo { position: absolute; left: 35px; top: 30px; width: 210px; height: 89px; }
+#menuList { position: absolute; left: 0; top: 146px; width: 280px; }
 .menu-item {
     position: relative;
-    height: 54px;
-    margin-bottom: 8px;
+    height: 50px;
+    margin-bottom: 6px;
     color: #ffffff;
 }
-.menu-item img { position: absolute; left: 34px; top: 12px; width: 30px; height: 30px; }
-.menu-item span { position: absolute; left: 80px; top: 14px; font-size: 22px; letter-spacing: 1px; }
+.menu-item img { position: absolute; left: 34px; top: 10px; width: 30px; height: 30px; }
+.menu-item span { position: absolute; left: 80px; top: 12px; font-size: 21px; letter-spacing: 1px; }
 .menu-item.current { background: #161a22; }
 .menu-item.focused { background: #c9d6e6; }
 .menu-item.focused span { color: #0b0d12; }
@@ -277,6 +297,8 @@ img { border: 0; }
 .srow { position: relative; height: 56px; border-radius: 4px; }
 .srow img { position: absolute; left: 12px; top: 8px; width: 40px; height: 40px; }
 .srow-name { position: absolute; left: 66px; top: 16px; width: 324px; font-size: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.srow.noimg img { display: none; }
+.srow.noimg .srow-name { left: 16px; width: 374px; }
 .srow.focused { background: #c9d6e6; color: #0b0d12; }
 
 /* Catalogo (fileiras por grupo, estilo streaming) */
@@ -301,6 +323,81 @@ img { border: 0; }
 .ctile.focused { border-color: #ffffff; background: #2c3647; }
 .ctile.playing { border-color: #f5c542; }
 .ctile.focused.playing { border-color: #ffffff; }
+
+/* Filmes (VOD) */
+#vodPanel { background: #0d1017; }
+#vodInfo { position: absolute; left: 30px; top: 8px; width: 940px; font-size: 15px; color: #9fb0c8; white-space: nowrap; overflow: hidden; }
+#vodRows { position: absolute; left: 0; top: 34px; width: 1000px; height: 650px; overflow: hidden; }
+#vodBar { position: absolute; left: 30px; top: 688px; width: 940px; height: 28px; }
+#vodEmpty { position: absolute; left: 40px; top: 120px; width: 920px; text-align: center; font-size: 22px; color: #9fb0c8; }
+.vgroup { position: relative; height: 216px; }
+.vgroup-title { position: absolute; left: 30px; top: 0; font-size: 19px; font-weight: bold; color: #ffffff; }
+.vgroup-count { color: #6f7a8a; font-size: 14px; font-weight: normal; }
+.vtile {
+    position: absolute;
+    top: 26px;
+    width: 136px; height: 184px;
+    background: #1b212c;
+    border: 3px solid #1b212c;
+    border-radius: 6px;
+    overflow: hidden;
+}
+.vtile img { position: absolute; left: 8px; top: 4px; width: 120px; height: 154px; background: #141923; }
+.vtile-name { position: absolute; left: 5px; top: 161px; width: 126px; text-align: center; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vtile.focused { border-color: #ffffff; background: #2c3647; }
+
+/* Detalhes VOD */
+#vodDetail {
+    position: absolute;
+    left: 280px; top: 0;
+    width: 1000px; height: 720px;
+    background: #0d1017;
+    z-index: 15;
+}
+#vodDetPoster {
+    position: absolute;
+    left: 44px; top: 48px;
+    width: 200px; height: 284px;
+    background: #1b212c;
+    border: 2px solid #2c3a52;
+    border-radius: 6px;
+}
+#vodDetTitle { position: absolute; left: 274px; top: 46px; width: 686px; font-size: 30px; font-weight: bold; color: #ffffff; line-height: 36px; }
+#vodDetOrig { position: absolute; left: 274px; top: 90px; width: 686px; font-size: 16px; color: #9fb0c8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#vodDetMeta { position: absolute; left: 274px; top: 120px; width: 686px; font-size: 17px; font-weight: bold; color: #f5c542; }
+#vodDetGenres { position: absolute; left: 274px; top: 148px; width: 686px; font-size: 15px; color: #c9d6e6; }
+#vodDetDesc { position: absolute; left: 274px; top: 182px; width: 686px; height: 160px; font-size: 17px; line-height: 24px; color: #e3e7ed; overflow: hidden; }
+#vodDetBtns { position: absolute; left: 44px; top: 366px; width: 916px; height: 290px; overflow: hidden; }
+.vdet-btn {
+    display: block;
+    width: 520px;
+    height: 48px;
+    line-height: 48px;
+    margin: 0 0 10px 0;
+    padding: 0 22px;
+    font-size: 20px;
+    font-weight: bold;
+    color: #ffffff;
+    background: #1d2a3f;
+    border: 2px solid #2c3a52;
+    border-radius: 6px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.vdet-btn.focused { background: #7fb6ea; color: #0b0d12; border-color: #ffffff; }
+#vodDetHint { position: absolute; left: 44px; top: 676px; width: 916px; font-size: 15px; color: #9fb0c8; }
+
+/* Barra VOD (tela cheia) */
+#vodOsd { position: absolute; left: 0; top: 420px; width: 1280px; height: 300px; z-index: 26; }
+#vodOsdGradient { position: absolute; left: 0; top: 0; width: 1280px; height: 300px; }
+#vodOsdState { position: absolute; left: 60px; top: 144px; font-size: 15px; font-weight: bold; color: #f5c542; letter-spacing: 1px; }
+#vodOsdTitle { position: absolute; left: 60px; top: 168px; width: 1160px; font-size: 32px; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#vodOsdBar { position: absolute; left: 60px; top: 222px; width: 1160px; height: 8px; background: #555a63; }
+#vodOsdFill { width: 0; height: 8px; background: #f5c542; }
+#vodOsdTime { position: absolute; left: 60px; top: 242px; font-size: 20px; font-weight: bold; color: #ffffff; }
+#vodOsdHint { position: absolute; right: 60px; top: 244px; font-size: 15px; color: #c9d6e6; }
+#vodOsdSeekHint { position: absolute; left: 260px; top: 246px; font-size: 14px; color: #9fb0c8; }
 
 /* ===================== LISTA RAPIDA (sobre o video) ===================== */
 #overlayList {

@@ -67,9 +67,11 @@ def save(im, *parts):
 
 
 def make_logos(logo):
-    for name, w in (("logo_sidebar.png", 210), ("logo_small.png", 150)):
-        lg = logo.resize((w, round(logo.height * w / logo.width)), Image.LANCZOS)
-        save(lg, "img", name)
+    for name, (w, h) in (("logo_sidebar.png", (210, 89)), ("logo_small.png", (150, 64))):
+        lg = fit(logo, w, h)
+        canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        canvas.alpha_composite(lg, ((w - lg.width) // 2, (h - lg.height) // 2))
+        save(canvas, "img", name)
 
 
 def make_hub_icons(logo):
@@ -137,7 +139,14 @@ def make_menu_icons():
             for y in (6, 66):
                 d.rounded_rectangle([x, y, x + 48, y + 48], 8, fill=c)
 
-    for name, fn in (("home", home), ("user", user), ("calendar", calendar), ("tv", tv), ("search", search), ("grid", grid)):
+    def film(d, c):
+        d.rounded_rectangle([8, 18, 112, 102], 10, outline=c, width=10)
+        for y in (32, 54, 76):
+            d.rectangle([18, y, 30, y + 12], fill=c)
+            d.rectangle([90, y, 102, y + 12], fill=c)
+        d.polygon([(50, 40), (50, 80), (80, 60)], fill=c)
+
+    for name, fn in (("home", home), ("user", user), ("calendar", calendar), ("tv", tv), ("search", search), ("grid", grid), ("film", film)):
         for suffix, color in (("", white), ("_dark", dark)):
             im = Image.new("RGBA", (size * SS, size * SS), (0, 0, 0, 0))
             fn(ImageDraw.Draw(im), color)

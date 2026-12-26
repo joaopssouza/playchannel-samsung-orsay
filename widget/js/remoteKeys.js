@@ -34,6 +34,7 @@ var RemoteKeys = {
             add(k.KEY_CH_UP, "CH_UP"); add(k.KEY_CH_DOWN, "CH_DOWN");
             add(k.KEY_INFO, "INFO"); add(k.KEY_TOOLS, "INFO");
             add(k.KEY_PLAY, "PLAY"); add(k.KEY_PAUSE, "PAUSE"); add(k.KEY_STOP, "STOP");
+            add(k.KEY_FF, "FF"); add(k.KEY_RW, "RW");
             add(k.KEY_PRECH, "BACKSPACE");
             add(k.KEY_VOL_UP, "VOL_UP"); add(k.KEY_VOL_DOWN, "VOL_DOWN"); add(k.KEY_MUTE, "MUTE");
             var digits = [k.KEY_0, k.KEY_1, k.KEY_2, k.KEY_3, k.KEY_4, k.KEY_5, k.KEY_6, k.KEY_7, k.KEY_8, k.KEY_9];

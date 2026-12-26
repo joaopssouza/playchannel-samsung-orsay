@@ -2,7 +2,7 @@
 <html>
 <head>
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-    <title>Play Channel TV</title>
+    <title>Play Channel</title>
     <link rel="stylesheet" type="text/css" href="css/style.css">
 
     <!-- Samsung Smart TV (Orsay) Common APIs - ignorados fora da TV -->
@@ -50,10 +50,9 @@
             <div id="vkPreview"></div>
             <div id="vkKeys"></div>
             <div id="vkHint">
-                <b>Setas</b> navegam &middot; <b>ENTER</b> digita a tecla &middot;
-                <b>N&uacute;meros</b> do controle digitam direto &middot;
-                <b>ENTER no campo</b> abre o teclado da TV &middot;
-                <b>A (vermelho)</b> apaga
+                <b>Setas</b> navegam &middot; <b>ENTER</b> digita &middot; <b>0-9</b> direto &middot;
+                <span class="ckey ckey-a ckey-first">A</span>Apagar
+                <span class="ckey ckey-c">C</span>Demo
             </div>
         </div>
     </div>
@@ -106,10 +105,15 @@
 
         <!-- Pesquisar -->
         <div id="searchPanel" class="view-panel" style="display:none;">
-            <div class="panel-heading">Pesquisar canal</div>
+            <div class="panel-heading" id="searchHeading">Pesquisar canal</div>
             <div id="searchBox"></div>
             <div id="searchKeys"></div>
-            <div id="searchHint">Digite o nome ou o n&uacute;mero &middot; <b>&#9654;</b> vai para os resultados &middot; n&uacute;meros do controle digitam direto</div>
+            <div id="searchHint" class="cbar">
+                <span class="ckey ckey-a ckey-first">A</span>Apagar
+                <span class="ckey ckey-b">B</span>Menu
+                <span class="ckey ckey-c">C</span>Limpar
+                <span class="ckey ckey-d">D</span>Canais/Filmes
+            </div>
             <div id="searchCount"></div>
             <div id="searchRows"></div>
         </div>
@@ -119,6 +123,36 @@
             <div id="catalogInfo"></div>
             <div id="catalogRows"></div>
         </div>
+
+        <!-- Filmes (VOD) -->
+        <div id="vodPanel" class="view-panel" style="display:none;">
+            <div id="vodInfo"></div>
+            <div id="vodRows"></div>
+            <div id="vodEmpty" style="display:none;"></div>
+            <div id="vodBar" class="cbar">
+                <span class="ckey ckey-a ckey-first">A</span>Detalhes
+                <span class="ckey ckey-b">B</span>Menu
+                <span class="ckey ckey-c">C</span>Qualidade
+                <span class="ckey ckey-d">D</span>Pesquisar filme
+            </div>
+        </div>
+
+        <!-- Detalhes do filme / serie (VOD) -->
+        <div id="vodDetail" style="display:none;">
+            <img id="vodDetPoster" src="img/blank.gif" alt="">
+            <div id="vodDetTitle"></div>
+            <div id="vodDetOrig"></div>
+            <div id="vodDetMeta"></div>
+            <div id="vodDetGenres"></div>
+            <div id="vodDetDesc"></div>
+            <div id="vodDetBtns"></div>
+            <div id="vodDetHint" class="cbar">
+                <span class="ckey ckey-a ckey-first">A</span>Assistir
+                <span class="ckey ckey-b">B</span>Voltar
+                <span class="ckey ckey-c">C</span>Qualidade
+                <span class="ckey ckey-d">D</span>&Aacute;udio
+            </div>
+        </div>
     </div>
 
     <!-- ===================== LISTA RAPIDA SOBRE O VIDEO ===================== -->
@@ -126,7 +160,12 @@
         <img id="overlayLogo" src="img/logo_small.png" alt="">
         <div id="overlayCat"></div>
         <div id="overlayRows"></div>
-        <div id="overlayHint">&#9664; &#9654; categoria &middot; ENTER assistir &middot; RETURN fechar</div>
+        <div id="overlayHint" class="cbar">
+            <span class="ckey ckey-a ckey-first">A</span>Guia
+            <span class="ckey ckey-b">B</span>Fechar
+            <span class="ckey ckey-c">C</span>Sair
+            <span class="ckey ckey-d">D</span>Atualizar
+        </div>
     </div>
 
     <!-- ===================== BARRA DE INFORMACOES (tela cheia) ===================== -->
@@ -142,6 +181,22 @@
         <div id="osdNextLabel">A SEGUIR</div>
         <div id="osdNextTime"></div>
         <div id="osdNextTitle"></div>
+    </div>
+
+    <!-- ===================== BARRA DE FILME (VOD tela cheia) ===================== -->
+    <div id="vodOsd" style="display:none;">
+        <img id="vodOsdGradient" src="img/osd_gradient.png" alt="">
+        <div id="vodOsdState">REPRODUZINDO</div>
+        <div id="vodOsdTitle"></div>
+        <div id="vodOsdBar"><div id="vodOsdFill"></div></div>
+        <div id="vodOsdTime">00:00 / 00:00</div>
+        <div id="vodOsdSeekHint">&#9664;&#9654; 30s &middot; CH 5m</div>
+        <div id="vodOsdHint" class="cbar">
+            <span class="ckey ckey-a ckey-first">A</span>Pausar
+            <span class="ckey ckey-b">B</span>Voltar
+            <span class="ckey ckey-c">C</span>Qualidade
+            <span class="ckey ckey-d">D</span>&Aacute;udio
+        </div>
     </div>
 
     <!-- Canais somente audio (radios/clipes): cobre o quadro de video preto -->

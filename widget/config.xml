@@ -2,8 +2,8 @@
 <widget>
     <widgetname>Play Channel</widgetname>
     <runTitle>Play Channel</runTitle>
-    <description>Cliente nao oficial de TV ao vivo para Smart TVs Samsung Orsay (2012-2014)</description>
-    <ver>2.0.0</ver>
+    <description>Cliente nao oficial de TV ao vivo e filmes para Smart TVs Samsung Orsay (2012-2014)</description>
+    <ver>3.0.0</ver>
     <mgrver></mgrver>
     <type>user</type>
     <fullwidget>y</fullwidget>

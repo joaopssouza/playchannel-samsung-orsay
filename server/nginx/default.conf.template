@@ -21,7 +21,7 @@ server {
         sendfile on;
     }
 
-    # Miniaturas dos logos no tamanho exato da tela (servico "thumbs")
+    # Miniaturas dos logos e posters VOD no tamanho exato da tela (servico "thumbs")
     location /thumb/ {
         allow 10.0.0.0/8;
         allow 172.16.0.0/12;
@@ -36,7 +36,23 @@ server {
         proxy_read_timeout 60s;
     }
 
-    # Servico principal (API, logos, video). So aceita clientes da rede local.
+    # Remuxador VOD sob demanda (muxa video+audio sem recodificar para a TV Orsay)
+    location /vod/ {
+        allow 10.0.0.0/8;
+        allow 172.16.0.0/12;
+        allow 192.168.0.0/16;
+        allow 127.0.0.1;
+        deny all;
+        resolver 127.0.0.11 valid=30s ipv6=off;
+        set $thumbs http://thumbs:8080;
+        proxy_pass $thumbs;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_read_timeout 60s;
+    }
+
+    # Servico principal (API, logos, video ao vivo e VOD). So aceita clientes da rede local.
     location ^~ /px/${PROVIDER_HOST}/ {
         allow 10.0.0.0/8;
         allow 172.16.0.0/12;
@@ -65,13 +81,13 @@ server {
         proxy_connect_timeout 10s;
         proxy_read_timeout 60s;
 
-        # Redirecionamentos e URLs absolutas nas playlists HLS voltam pela ponte
+        # Redirecionamentos e URLs absolutas nas playlists HLS (e chaves AES-128 VOD) voltam pela ponte
         proxy_redirect ~^https://(?<rd_rest>.*)$ http://$http_host/px/$rd_rest;
         sub_filter_types application/vnd.apple.mpegurl application/x-mpegurl audio/mpegurl audio/x-mpegurl;
         sub_filter_once off;
         sub_filter 'https://' 'http://$http_host/px/';
 
-        # A lista de canais (JSON grande) vai compactada para a TV
+        # A lista de canais/VOD (JSON grande) vai compactada para a TV
         gzip on;
         gzip_comp_level 5;
         gzip_min_length 1024;
@@ -81,10 +97,11 @@ server {
         proxy_hide_header Access-Control-Allow-Origin;
         add_header Access-Control-Allow-Origin * always;
         add_header Access-Control-Allow-Headers "Accept,Content-Type,Authorization,x-app-type" always;
+        add_header Access-Control-Expose-Headers "Date" always;
     }
 
-    # Outros hosts permitidos (CDNs do servico e o stream de demonstracao). Edite a lista se precisar.
-    location ~ ^/px/(?<px_host>[a-z0-9-]+\.cdn\.tv\.br|test-streams\.mux\.dev)(?<px_path>/.*)?$ {
+    # Outros hosts permitidos (CDNs do servico, provedor antigo e stream de demonstracao).
+    location ~ ^/px/(?<px_host>[a-z0-9-]+\.cdn\.tv\.br|tv\.playchannel\.com\.br|test-streams\.mux\.dev)(?<px_path>/.*)?$ {
         allow 10.0.0.0/8;
         allow 172.16.0.0/12;
         allow 192.168.0.0/16;
@@ -110,5 +127,6 @@ server {
         sub_filter 'https://' 'http://$http_host/px/';
 
         add_header Access-Control-Allow-Origin * always;
+        add_header Access-Control-Expose-Headers "Date" always;
     }
 }

@@ -147,7 +147,7 @@ var App = {
     // Ponte HTTP->HTTPS no servidor da rede local (nginx; veja a pasta server/)
     PROXY_SERVER: APP_CONFIG.bridgeUrl + "/px/" + APP_CONFIG.providerHost,
     DEFAULT_USER: APP_CONFIG.defaultUser || "",
-    VERSION: "2.0.0",
+    VERSION: "3.0.0",
     // Horario de Brasilia (sem horario de verao desde 2019); a programacao vem em UTC
     TZ_OFFSET_MIN: -180,
     EPG_TTL_MS: 15 * 60 * 1000,
@@ -176,6 +176,7 @@ var App = {
     // Dados
     server: "",
     token: "",
+    bridgeBase: "",
     thumbBase: "",
     categories: [],
     categoriesMap: {},
@@ -195,17 +196,19 @@ var App = {
         { id: "guide", label: "PROGRAMA\u00C7\u00C3O", icon: "calendar" },
         { id: "catalog", label: "CAT\u00C1LOGO", icon: "grid" },
         { id: "channels", label: "CATEGORIAS", icon: "tv" },
-        { id: "user", label: "USU\u00C1RIO", icon: "user" }
+        { id: "user", label: "USU\u00C1RIO", icon: "user" },
+        { id: "vod", label: "FILMES", icon: "film" }
     ],
     menuIndex: 2,
-    view: "guide", // guide, search, catalog, user
-    guideFocus: "CHAN", // MENU, CHAN, EPG, VIEW (paineis de pesquisa/catalogo/usuario)
+    view: "guide", // guide, search, catalog, user, vod
+    guideFocus: "CHAN", // MENU, CHAN, EPG, VIEW (paineis de pesquisa/catalogo/usuario/vod)
 
     // Usuario
     userButtons: ["ubLogout", "ubRefresh", "ubPin"],
     userIndex: 0,
 
     // Pesquisa
+    searchMode: "CHAN", // CHAN ou VOD
     searchQuery: "",
     searchKeys: [],
     searchGrid: [],
@@ -218,6 +221,29 @@ var App = {
     groups: [],
     catalogGroup: 0,
     catalogTile: {},
+
+    // VOD (Filmes / Streaming)
+    vodEmail: "",
+    vodCategories: [],
+    vodAll: [],
+    vodLoaded: false,
+    vodLoading: false,
+    vodGroup: 0,
+    vodTile: {},
+    vodDetailOpen: false,
+    vodDetailItem: null,
+    vodDetailMeta: null,
+    vodDetailActions: [],
+    vodDetailSel: 0,
+    vodReturnView: "vod",
+    vodQuality: "720p",
+    vodAudio: "dub", // dub (Dublado) ou orig (Original)
+    vodBaseSec: 0, // deslocamento em segundos da playlist fatiada pelo servidor (?ss=)
+    vodSeekTarget: null, // destino pendente do seek agrupado (debounce)
+    vodSeekTimer: null,
+    playingVod: null,
+    vodOsdTimer: null,
+    vodLastSaveSec: 0,
 
     // Troca de senha do controle parental
     pinMode: "VERIFY", // VERIFY ou CHANGE
@@ -263,6 +289,9 @@ var App = {
     init: function() {
         RemoteKeys.init();
         if (!RemoteKeys.isTV) addClass(document.body, "pc");
+        var savedQ = Store.get("PLAYCHANNEL_VOD_QUALITY", "720p");
+        this.vodQuality = (savedQ && savedQ !== "auto") ? savedQ : "720p";
+        this.vodAudio = Store.get("PLAYCHANNEL_VOD_AUDIO", "dub") || "dub";
 
         this.initSamsung();
         VideoPlayer.init();
@@ -372,6 +401,12 @@ var App = {
         if (!srv) srv = this.PROXY_SERVER;
         if (srv.indexOf("://") === -1) srv = "http://" + srv;
         while (srv.length > 8 && srv.charAt(srv.length - 1) === "/") srv = srv.substring(0, srv.length - 1);
+        // Se o usuario digitou apenas o IP/host da ponte local (ex.: http://192.168.0.10),
+        // completa automaticamente com /px/<providerHost> para nao cair no modo Xtream (/get.php).
+        if (/^http:\/\/(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|localhost|127\.0\.0\.1)(:\d+)?$/i.test(srv) ||
+            srv.toLowerCase() === String(APP_CONFIG.bridgeUrl || "").replace(/\/+$/, "").toLowerCase()) {
+            srv = srv + "/px/" + APP_CONFIG.providerHost;
+        }
         if (RemoteKeys.isTV && srv.toLowerCase() === "https://" + APP_CONFIG.providerHost.toLowerCase()) srv = this.PROXY_SERVER;
         return srv;
     },
@@ -440,6 +475,11 @@ var App = {
             var ch = this.allChannels[i];
             if (ch.hlsBase) ch.url = this.withToken(ch.hlsBase, token);
         }
+        if (this.playingVod && VideoPlayer.state !== "STOPPED") {
+            var pos = this.getVodCurrentSec();
+            this.openVodAt(this.playingVod.ep, pos);
+            return;
+        }
         var cur = this.playingChannel;
         if (cur && cur.url && VideoPlayer.state !== "STOPPED") VideoPlayer.play(cur.url);
     },
@@ -456,7 +496,8 @@ var App = {
         this.server = srv;
         this.token = token;
         var i = srv.indexOf("/px/");
-        this.thumbBase = i > 0 ? srv.substring(0, i) + "/thumb/" : "";
+        this.bridgeBase = i > 0 ? srv.substring(0, i) : "";
+        this.thumbBase = this.bridgeBase ? this.bridgeBase + "/thumb/" : "";
     },
 
     // ======================================================================
@@ -527,7 +568,10 @@ var App = {
         $("loginServer").value = this.getServer();
 
         var inputs = ["loginUser", "loginPass", "loginServer"];
-        for (var i = 0; i < inputs.length; i++) $(inputs[i]).setAttribute("readonly", "readonly");
+        for (var i = 0; i < inputs.length; i++) {
+            if (RemoteKeys.isTV) $(inputs[i]).setAttribute("readonly", "readonly");
+            else $(inputs[i]).removeAttribute("readonly");
+        }
 
         this.setActiveInput($("loginUser").value ? "loginPass" : "loginUser");
         this.loginZone = "LEFT";
@@ -839,7 +883,7 @@ var App = {
         this.hideLoginAlert();
         this.setLoginBusy(true);
 
-        if (srv.indexOf("/px/") !== -1 || srv.indexOf(APP_CONFIG.providerHost) !== -1 || srv.indexOf("cdn.tv.br") !== -1) {
+        if (srv.indexOf("/px/") !== -1 || srv.indexOf(APP_CONFIG.providerHost) !== -1) {
             this.authenticate(srv, user, pass, function(ok, msg) {
                 App.setLoginBusy(false);
                 if (!ok) App.showLoginAlert(msg);
@@ -867,6 +911,7 @@ var App = {
                 Store.set("PLAYCHANNEL_USER", data.username || user);
                 Store.set("PLAYCHANNEL_PASS", pass);
                 Store.set("PLAYCHANNEL_SERVER", srv);
+                if (data.email) Store.set("PLAYCHANNEL_EMAIL", data.email);
                 if (data.rtoken) Store.set("PLAYCHANNEL_RTOKEN", data.rtoken);
                 done(true, "");
                 App.setSession(srv, data.token);
@@ -882,7 +927,7 @@ var App = {
             } else if (status === 0) {
                 msg = "Sem conex\u00E3o com " + srv + ". A TV n\u00E3o abre HTTPS: use o endere\u00E7o da ponte (" + App.PROXY_SERVER + ").";
             } else if (status === 429 || (text && text.indexOf("Too Many Sessions") !== -1)) {
-                msg = "Limite de sess\u00F5es atingido. Feche o Play Channel em outro aparelho e tente de novo em 1-2 minutos.";
+                msg = "Limite de sess\u00F5es atingido. Feche o aplicativo em outro aparelho e tente de novo em 1-2 minutos.";
             } else if (status === 401) {
                 msg = "Usu\u00E1rio ou senha incorretos.";
             } else if (status === 403) {
@@ -921,16 +966,26 @@ var App = {
         VideoPlayer.stop();
         this.isAdultUnlocked = false;
         this.playingChannel = null;
+        this.playingVod = null;
+        this.vodEmail = "";
+        this.vodCategories = [];
+        this.vodAll = [];
+        this.vodLoaded = false;
+        this.vodLoading = false;
+        this.vodDetailOpen = false;
+        this.vodDetailItem = null;
         this.epgCache = {};
         this.epgCacheKeys = [];
         this.view = "guide";
         this.menuIndex = 2;
         this.guideFocus = "CHAN";
+        this.searchMode = "CHAN";
         this.searchQuery = "";
         this.searchResults = [];
         Store.remove("PLAYCHANNEL_LOGGED_IN");
         Store.remove("PLAYCHANNEL_JWT");
         Store.remove("PLAYCHANNEL_PASS");
+        Store.remove("PLAYCHANNEL_EMAIL");
         Store.remove("PLAYCHANNEL_RTOKEN");
         this.showLoginScreen();
     },
@@ -1046,26 +1101,27 @@ var App = {
 
     // Ordem de exibicao dos grupos
     GROUP_ORDER: ["TV Aberta", "Not\u00EDcias", "Esportes", "Filmes", "Filmes 24 Horas", "S\u00E9ries", "Novelas",
-        "Streaming", "Infantil", "Desenhos 24 Horas", "Document\u00E1rios", "Variedades", "M\u00FAsica",
+        "Streaming", "Infantil", "Desenhos 24 Horas", "Document\u00E1rios", "Variedades", "M\u00FAsica", "R\u00E1dios",
         "Religiosos", "P\u00FAblicos e Educativos", "Outros", "Adultos"],
 
     // Regras em ordem: a primeira que casar define o grupo (nome sem acento, minusculo)
     GROUP_RULES: [
         ["Filmes 24 Horas", /(^|\s)24 ?h(oras)?\b.*filme|filme.*24 ?h|^top (film|action|family)/],
         ["Desenhos 24 Horas", /(^|\s)24 ?h(oras)?\b|chaves|simpsons|futurama|bob esponja|dragon ball|caverna do dragao|familia da pesada|american dad|rick e morty|pica.?pau|tom e jerry|pokemon|naruto|pantera cor de rosa/],
-        ["Not\u00EDcias", /news|noticia|cnn|jovem pan|globonews|bandnews|record news/],
-        ["Esportes", /sportv|espn|premiere|combate|^ge ?tv|band ?sports|fox sports|dazn|tnt sports|sporty|xsports|canal off|esporte/],
-        ["TV Aberta", /^(globo|sbt|record|band|redetv|rede tv|intertv|tv cultura|cultura|gazeta|tv aparecida tv)\b|^(rede )?globo /],
-        ["P\u00FAblicos e Educativos", /senado|justica|camara|tv brasil|educacao|canal gov|tv escola|futura/],
-        ["Religiosos", /cancao nova|novo tempo|rede vida|aparecida|rede seculo|evangel|gospel|\brit\b/],
+        ["Not\u00EDcias", /news|noticia|cnn|jovem pan|globonews|bandnews|record news|al jazeera|clima tempo/],
+        ["Esportes", /sportv|espn|premiere|combate|^ge ?tv|band ?sports|fox sports|dazn|tnt sports|sporty|xsports|canal off|esporte|^fuel\b|trace sports|woohoo|htonitro/],
+        ["TV Aberta", /^(globo|sbt|record|band|redetv|rede tv|intertv|tv cultura|cultura|gazeta|tve|tv pampa|tv clube|tv aparecida tv)\b|^(rede )?globo /],
+        ["P\u00FAblicos e Educativos", /senado|justica|camara|tv brasil|educacao|canal gov|tv escola|futura|sesc tv|ulbra tv/],
+        ["Religiosos", /cancao nova|novo tempo|rede vida|aparecida|rede seculo|evangel|gospel|\brit\b|mundo maior|tv feliz/],
         ["Novelas", /novela/],
         ["Streaming", /paramount ?\+|disney ?\+|prime video|amazon|netflix|^max\b|star ?\+/],
-        ["Infantil", /gloob|discovery kids|cartoon|nick|disney (jr|junior|channel)|baby ?tv|tooncast|boomerang|zoomoo|infantil/],
-        ["Document\u00E1rios", /discovery|history|nat ?geo|animal planet|investigacao|smithsonian|curiosity/],
-        ["Filmes", /telecine|hbo|megapix|cinemax|studio universal|^space\b|^tnt$|paramount channel|star channel|\bamc\b|\btcm\b|canal brasil|filme/],
+        ["Infantil", /gloob|discovery kids|cartoon|nick|disney (jr|junior|channel)|baby ?tv|tooncast|boomerang|zoomoo|infantil|ra tim bum|urban kids|^yupi\b|htokids|otaku|fenix anime|villa kids/],
+        ["Document\u00E1rios", /discovery|history|nat ?geo|animal planet|investigacao|smithsonian|curiosity|urban docs|urban drive|htodocs|mundo channel|fenix docs|mundo criminal|mundo science|mundo animal|travel box|urban travel|fish tv|agro|canal do boi/],
+        ["Filmes", /telecine|hbo|megapix|cinemax|studio universal|^space\b|^tnt$|paramount channel|star channel|\bamc\b|\btcm\b|canal brasil|filme|urban movies|urban retro|prime box|top emotion|htofilmes|fenix movies|fenix classic|fenix plus|darkflix|moove|blits tv/],
         ["S\u00E9ries", /series|warner|universal tv|^sony|\baxn\b|a&e|^fx\b|adult swim|sobrenatural|lifetime|operacao/],
-        ["Variedades", /multishow|gnt|\btlc\b|food network|hgtv|viva|^bis$|comedy|^e!$/],
-        ["M\u00FAsica", /clipstation|^pop |top brasil|top internacional|funk|hip hop|pagode|sertanej|forro|mpb|rock|reggae|jazz|axe|romantica|barzinho|academia|metal|trap|anos (80|90)|^mtv|music/]
+        ["Variedades", /multishow|gnt|\btlc\b|food network|hgtv|viva|^bis$|comedy|^e!$|fashion box|kcheftv/],
+        ["M\u00FAsica", /clipstation|^pop |top brasil|top internacional|funk|hip hop|pagode|sertanej|forro|mpb|rock|reggae|jazz|axe|romantica|barzinho|academia|metal|trap|anos (80|90)|^mtv|music|trace (brazuca|toca|urban|latina)/],
+        ["R\u00E1dios", /^radio\b/]
     ],
 
     plain: function(s) {
@@ -1080,10 +1136,12 @@ var App = {
         var n = this.plain(ch.name);
         var rules = this.GROUP_RULES;
         if (rules[0][1].test(n)) return rules[0][0];
-        // Faixas de numeracao do provedor: 600-699 e 1000+ sao canais de clipes
-        // (ex.: o 610 "Infantil" e um canal de musica, nao de desenhos)
+        // Canais somente audio (radios e canais de musica do provedor)
+        if (ch.aonly) return /^radio\b/.test(n) ? "R\u00E1dios" : "M\u00FAsica";
+        // Faixas de numeracao de clipes (ex.: 610 "Infantil" e musica, nao desenhos;
+        // 1281+ sao canais regionais de TV aberta e nao caem aqui)
         var num = Number(ch.number);
-        if ((num >= 600 && num < 700) || num >= 1000) return "M\u00FAsica";
+        if ((num >= 600 && num < 620) || (num >= 1000 && num < 1100)) return "M\u00FAsica";
         for (var i = 1; i < rules.length; i++) {
             if (rules[i][1].test(n)) return rules[i][0];
         }
@@ -1377,6 +1435,7 @@ var App = {
 
         this.buildSearch();
         this.buildCatalog();
+        this.buildVod();
         var ub = this.userButtons;
         for (var u = 0; u < ub.length; u++) {
             (function(i) {
@@ -1581,6 +1640,7 @@ var App = {
 
     hideAllPlayerUi: function() {
         $("osd").style.display = "none";
+        $("vodOsd").style.display = "none";
         $("overlayList").style.display = "none";
         $("numberEntry").style.display = "none";
         $("audioOnly").style.display = "none";
@@ -1594,8 +1654,13 @@ var App = {
             $("guideScreen").style.display = "none";
             addClass(document.body, "fullscreen");
             VideoPlayer.setWindow(0, 0, 1280, 720);
-            this.updateAudioOnly();
-            this.showOSD();
+            if (this.playingVod) {
+                $("audioOnly").style.display = "none";
+                this.showVodOsd();
+            } else {
+                this.updateAudioOnly();
+                this.showOSD();
+            }
         } else {
             this.hideAllPlayerUi();
             this.focusArea = "GUIDE";
@@ -1622,6 +1687,7 @@ var App = {
             this.promptPin(function() { self.playChannel(ch); });
             return;
         }
+        this.playingVod = null;
         if (this.zapTimer) { clearTimeout(this.zapTimer); this.zapTimer = null; }
         if (this.playingChannel && this.playingChannel.id !== ch.id) this.previousChannel = this.playingChannel;
         this.playingChannel = ch;
@@ -1908,6 +1974,12 @@ var App = {
         this.focusArea = this.pinPrevArea || "GUIDE";
     },
 
+    isPcLoginInputFocused: function() {
+        if (RemoteKeys.isTV || this.focusArea !== "LOGIN") return false;
+        var a = document.activeElement;
+        return !!(a && (a.id === "loginUser" || a.id === "loginPass" || a.id === "loginServer"));
+    },
+
     // ======================================================================
     // Teclas
     // ======================================================================
@@ -1915,6 +1987,7 @@ var App = {
         document.addEventListener("keydown", function(e) { App.onKeyDown(e); }, false);
         // Letras digitadas no teclado do PC / teclado USB na tela de login
         document.addEventListener("keypress", function(e) {
+            if (App.isPcLoginInputFocused()) return;
             var inSearch = App.focusArea === "GUIDE" && App.view === "search" && App.guideFocus === "VIEW";
             if ((App.focusArea !== "LOGIN" && !inSearch) || App.imeActive) return;
             // Na TV o keypress das teclas do controle repete o keyCode (ex.: KEY_1 = 101 = "e")
@@ -1936,12 +2009,24 @@ var App = {
         var inputs = ["loginUser", "loginPass", "loginServer"];
         for (var i = 0; i < inputs.length; i++) {
             (function(id, idx) {
-                $(id).onclick = function() {
+                var el = $(id);
+                el.onclick = function() {
                     App.loginZone = "LEFT";
                     App.leftIndex = idx;
                     App.setActiveInput(id);
                     App.updateLoginFocus();
                     if (RemoteKeys.isTV) App.openNativeKeyboard(id);
+                };
+                el.onfocus = function() {
+                    if (RemoteKeys.isTV) return;
+                    App.loginZone = "LEFT";
+                    App.leftIndex = idx;
+                    App.setActiveInput(id);
+                    App.updateLoginFocus();
+                };
+                el.oninput = function() {
+                    App.hideLoginAlert();
+                    App.updatePreview();
                 };
             })(inputs[i], i);
         }
@@ -1957,6 +2042,18 @@ var App = {
         if (this.imeActive) {
             var kk = RemoteKeys.translate(e);
             if (kk && kk.action === "RETURN" && !RemoteKeys.isTV) this.closeNativeKeyboard();
+            return;
+        }
+        // No PC, quando um campo de texto do login esta focado, deixa o navegador editar normalmente
+        if (this.isPcLoginInputFocused()) {
+            if (e.keyCode === 13) {
+                this.blockKey(e);
+                this.vkOk();
+            } else if (e.keyCode === 27) {
+                this.blockKey(e);
+                try { document.activeElement.blur(); } catch (err) {}
+                this.focusAnchor();
+            }
             return;
         }
 
@@ -2018,6 +2115,7 @@ var App = {
     },
 
     handleFullscreenKey: function(k) {
+        if (this.playingVod) return this.handleVodFullscreenKey(k);
         var a = k.action;
         if (a === "RETURN") { this.setFullscreen(false); return true; }
         if (a === "ENTER" || a === "LEFT") { this.openOverlay(); return true; }
@@ -2047,9 +2145,11 @@ var App = {
         // Paineis tratam as proprias teclas primeiro (ex.: numeros digitam na pesquisa)
         if (this.guideFocus === "VIEW") {
             var handledView = false;
-            if (this.view === "search") handledView = this.handleSearchKey(k);
+            if (this.vodDetailOpen) handledView = this.handleVodDetailKey(k);
+            else if (this.view === "search") handledView = this.handleSearchKey(k);
             else if (this.view === "catalog") handledView = this.handleCatalogKey(k);
             else if (this.view === "user") handledView = this.handleUserKey(k);
+            else if (this.view === "vod") handledView = this.handleVodKey(k);
             if (handledView) return true;
         }
         if (this.handleCommonKey(k)) return true;
@@ -2122,6 +2222,7 @@ var App = {
 
     activateMenu: function() {
         var id = this.menu[this.menuIndex].id;
+        this.vodDetailOpen = false;
         if (id === "home") {
             if (this.playingChannel) this.setFullscreen(true);
             return;
@@ -2135,8 +2236,10 @@ var App = {
             this.scheduleEpg(0);
             return;
         }
+        if (id === "search") this.searchMode = "CHAN";
         this.setView(id);
         this.guideFocus = "VIEW";
+        if (id === "vod" && !this.vodLoaded) this.loadVod();
         this.renderView();
     },
 
@@ -2155,6 +2258,8 @@ var App = {
         $("userPanel").style.display = this.view === "user" ? "block" : "none";
         $("searchPanel").style.display = this.view === "search" ? "block" : "none";
         $("catalogPanel").style.display = this.view === "catalog" ? "block" : "none";
+        $("vodPanel").style.display = this.view === "vod" && !this.vodDetailOpen ? "block" : "none";
+        $("vodDetail").style.display = this.vodDetailOpen ? "block" : "none";
         toggleClass(document.body, "panelview", !guide);
         this.updateAudioOnly();
         this.renderMenu();
@@ -2162,9 +2267,11 @@ var App = {
 
     renderView: function() {
         this.renderMenu();
-        if (this.view === "user") this.renderUser();
+        if (this.vodDetailOpen) this.renderVodDetail();
+        else if (this.view === "user") this.renderUser();
         else if (this.view === "search") this.renderSearch();
         else if (this.view === "catalog") this.renderCatalog();
+        else if (this.view === "vod") this.renderVod();
     },
 
     // Volta do painel para o menu lateral
@@ -2182,6 +2289,7 @@ var App = {
         }
         $("userInfo").innerHTML = "Servidor: " + escapeHtml(this.server || "demonstra\u00E7\u00E3o") +
             "<br>Canais: " + this.allChannels.length + " em " + Math.max(0, this.categories.length - 1) + " grupos" +
+            (this.vodAll.length ? "<br>Filmes VOD: " + this.vodAll.length + " t\u00EDtulos" : "") +
             "<br>Vers\u00E3o: " + this.VERSION;
     },
 
@@ -2257,13 +2365,23 @@ var App = {
         if (q) {
             var starts = [];
             var contains = [];
-            for (var i = 0; i < this.allChannels.length; i++) {
-                var ch = this.allChannels[i];
-                if (ch.isAdult && !this.isAdultUnlocked) continue;
-                var name = this.plain(ch.name);
-                var num = String(ch.number);
-                if (num.indexOf(q) === 0 || name.indexOf(q) === 0) starts.push(ch);
-                else if (name.indexOf(q) !== -1 || name.replace(/\s+/g, "").indexOf(q.replace(/\s+/g, "")) !== -1) contains.push(ch);
+            var qNoSpace = q.replace(/\s+/g, "");
+            if (this.searchMode === "VOD") {
+                for (var v = 0; v < this.vodAll.length; v++) {
+                    var mv = this.vodAll[v];
+                    var title = this.plain(mv.title);
+                    if (title.indexOf(q) === 0) starts.push(mv);
+                    else if (title.indexOf(q) !== -1 || title.replace(/\s+/g, "").indexOf(qNoSpace) !== -1) contains.push(mv);
+                }
+            } else {
+                for (var i = 0; i < this.allChannels.length; i++) {
+                    var ch = this.allChannels[i];
+                    if (ch.isAdult && !this.isAdultUnlocked) continue;
+                    var name = this.plain(ch.name);
+                    var num = String(ch.number);
+                    if (num.indexOf(q) === 0 || name.indexOf(q) === 0) starts.push(ch);
+                    else if (name.indexOf(q) !== -1 || name.replace(/\s+/g, "").indexOf(qNoSpace) !== -1) contains.push(ch);
+                }
             }
             out = starts.concat(contains);
         }
@@ -2276,36 +2394,73 @@ var App = {
     renderSearch: function() {
         var focusKb = this.guideFocus === "VIEW" && this.searchZone === "KB";
         var focusList = this.guideFocus === "VIEW" && this.searchZone === "LIST";
+        var isVod = this.searchMode === "VOD";
+        setText($("searchHeading"), isVod ? "Pesquisar filme (VOD)" : "Pesquisar canal");
         setText($("searchBox"), this.searchQuery + "_");
         for (var i = 0; i < this.searchKeys.length; i++) toggleClass(this.searchKeys[i].el, "focused", focusKb && i === this.searchKey);
 
         var res = this.searchResults;
-        setText($("searchCount"), this.searchQuery ? (res.length ? res.length + " canal(is) encontrado(s)" : "Nenhum canal encontrado") : "Comece a digitar para ver os canais");
+        if (isVod) {
+            setText($("searchCount"), this.searchQuery ? (res.length ? res.length + " filme(s) encontrado(s)" : "Nenhum filme encontrado") :
+                (this.vodLoading ? "Carregando filmes..." : "Digite o nome do filme"));
+        } else {
+            setText($("searchCount"), this.searchQuery ? (res.length ? res.length + " canal(is) encontrado(s)" : "Nenhum canal encontrado") : "Comece a digitar para ver os canais");
+        }
         var start = 0;
         if (res.length > 11) start = Math.max(0, Math.min(this.searchSel - 4, res.length - 11));
         for (var r = 0; r < 11; r++) {
             var row = this.searchPool.rows[r];
-            var ch = res[start + r];
-            row.key = ch ? start + r : null;
-            if (!ch) {
+            var item = res[start + r];
+            row.key = item ? start + r : null;
+            if (!item) {
                 row.el.style.visibility = "hidden";
                 continue;
             }
             row.el.style.visibility = "visible";
-            row.name.data = ch.number + " - " + ch.name;
-            setImg(row.img, this.logoUrl(ch, 40));
+            toggleClass(row.el, "noimg", isVod);
+            if (isVod) {
+                row.name.data = item.title;
+                setImg(row.img, "");
+            } else {
+                row.name.data = item.number + " - " + item.name;
+                setImg(row.img, this.logoUrl(item, 40));
+            }
             toggleClass(row.el, "focused", focusList && start + r === this.searchSel);
         }
     },
 
     playSearchResult: function() {
-        var ch = this.searchResults[this.searchSel];
-        if (!ch) return;
-        this.openChannelFrom("Todos", ch);
+        var item = this.searchResults[this.searchSel];
+        if (!item) return;
+        if (this.searchMode === "VOD") {
+            this.vodReturnView = "search";
+            this.openVodDetail(item);
+            return;
+        }
+        this.openChannelFrom("Todos", item);
+    },
+
+    toggleSearchMode: function() {
+        this.searchMode = this.searchMode === "VOD" ? "CHAN" : "VOD";
+        if (this.searchMode === "VOD" && !this.vodLoaded) this.loadVod();
+        this.updateSearchResults();
     },
 
     handleSearchKey: function(k) {
         var a = k.action;
+        if (a === "BLUE") {
+            this.toggleSearchMode();
+            return true;
+        }
+        if (a === "GREEN") {
+            this.viewToMenu();
+            return true;
+        }
+        if (a === "YELLOW") {
+            this.searchQuery = "";
+            this.updateSearchResults();
+            return true;
+        }
         if (a === "DIGIT" || a === "CHAR") {
             this.searchQuery += k.value;
             this.updateSearchResults();
@@ -2497,6 +2652,722 @@ var App = {
         if (!this.playingChannel || this.playingChannel.id !== ch.id) this.playChannel(ch);
         this.setFullscreen(true);
         this.scheduleEpg(0);
+    },
+
+    // ======================================================================
+    // Filmes / VOD (SVOD CDNTV)
+    // ======================================================================
+    fmtHMS: function(sec) {
+        sec = Math.max(0, Math.floor(Number(sec) || 0));
+        var h = Math.floor(sec / 3600);
+        var m = Math.floor((sec % 3600) / 60);
+        var s = sec % 60;
+        return (h > 0 ? h + ":" + pad2(m) : pad2(m)) + ":" + pad2(s);
+    },
+
+    vodPosterUrl: function(name, w, h) {
+        if (!name) return "";
+        var enc = encodeURIComponent(name);
+        if (this.thumbBase) return this.thumbBase + w + "x" + h + "/images/" + enc + "_poster.jpg";
+        if (this.server) return this.server + "/images/" + enc + "_poster.jpg_240_340?apptype=app";
+        return "";
+    },
+
+    getVodPosMap: function() {
+        try {
+            var raw = Store.get("PLAYCHANNEL_VOD_POS", "");
+            return raw ? JSON.parse(raw) : {};
+        } catch (e) {
+            return {};
+        }
+    },
+
+    saveVodPos: function(name, sec, dur) {
+        if (!name) return;
+        var map = this.getVodPosMap();
+        if (!sec || sec < 15 || (dur > 60 && sec >= dur - 45)) {
+            delete map[name];
+        } else {
+            map[name] = { t: Math.floor(sec), d: Math.floor(dur || 0), at: this.now() };
+            var keys = [];
+            for (var k in map) if (map.hasOwnProperty(k)) keys.push(k);
+            if (keys.length > 30) {
+                keys.sort(function(a, b) { return (map[a].at || 0) - (map[b].at || 0); });
+                while (keys.length > 30) delete map[keys.shift()];
+            }
+        }
+        try { Store.set("PLAYCHANNEL_VOD_POS", JSON.stringify(map)); } catch (e) {}
+    },
+
+    buildVod: function() {
+        var self = this;
+        this.vodPool = new RowPool($("vodRows"), 3, function() {
+            var el = document.createElement("div");
+            el.className = "vgroup";
+            var title = document.createElement("div");
+            title.className = "vgroup-title";
+            var titleText = document.createTextNode("");
+            title.appendChild(titleText);
+            var count = document.createElement("span");
+            count.className = "vgroup-count";
+            var countText = document.createTextNode("");
+            count.appendChild(countText);
+            title.appendChild(count);
+            el.appendChild(title);
+            var tiles = [];
+            for (var t = 0; t < 6; t++) {
+                (function(ti) {
+                    var tile = document.createElement("div");
+                    tile.className = "vtile";
+                    tile.style.left = (30 + ti * 158) + "px";
+                    var img = document.createElement("img");
+                    img.src = "img/blank.gif";
+                    img.onerror = function() { this.onerror = null; this.src = "img/blank.gif"; };
+                    tile.appendChild(img);
+                    var tileObj = { el: tile, img: img, name: textNode(tile, "vtile-name"), key: null };
+                    tile.onclick = function() {
+                        if (tileObj.key === null || row.group === null) return;
+                        self.vodGroup = row.group;
+                        self.vodTile[row.group] = tileObj.key;
+                        self.openSelectedVod();
+                    };
+                    el.appendChild(tile);
+                    tiles.push(tileObj);
+                })(t);
+            }
+            var row = { el: el, title: titleText, count: countText, tiles: tiles, group: null };
+            return row;
+        });
+    },
+
+    loadVod: function() {
+        if (!this.server || !this.token || this.vodLoading) return;
+        this.vodLoading = true;
+        if (this.view === "vod") this.renderVod();
+        var email = this.vodEmail || Store.get("PLAYCHANNEL_EMAIL", "");
+        if (email) {
+            this.vodEmail = email;
+            this.fetchVodList(email);
+            return;
+        }
+        var self = this;
+        Http.request("GET", this.server + "/self/accounts?t=" + encodeURIComponent(this.token), {
+            "Accept": "application/json",
+            "x-app-type": "app"
+        }, null, 15000, function(status, text) {
+            var data = null;
+            try { data = JSON.parse(text); } catch (e) {}
+            if (status === 200 && data && data.email) {
+                self.vodEmail = data.email;
+                Store.set("PLAYCHANNEL_EMAIL", data.email);
+                self.fetchVodList(data.email);
+            } else {
+                self.vodLoading = false;
+                self.toast("Cat\u00E1logo de filmes indispon\u00EDvel nesta conta.");
+                if (self.view === "vod") self.renderVod();
+            }
+        });
+    },
+
+    fetchVodList: function(email) {
+        var self = this;
+        Http.request("GET", this.server + "/vod/categories/" + encodeURIComponent(email) + "/1?t=" + encodeURIComponent(this.token), {
+            "Accept": "application/json",
+            "x-app-type": "app"
+        }, null, 30000, function(status, text) {
+            self.vodLoading = false;
+            var list = null;
+            try { list = JSON.parse(text); } catch (e) {}
+            if (status === 200 && list && list.length) {
+                self.processVodData(list);
+            } else {
+                self.toast("Falha ao carregar filmes (HTTP " + status + ").");
+            }
+            if (self.view === "vod") self.renderVod();
+            else if (self.view === "search" && self.searchMode === "VOD") self.updateSearchResults();
+        });
+    },
+
+    processVodData: function(list) {
+        var cats = [];
+        var all = [];
+        var seen = {};
+        for (var i = 0; i < list.length; i++) {
+            var c = list[i];
+            var rawItems = c.vods || [];
+            if (!rawItems.length) continue;
+            var title = trim(c.title || "") || "Destaques";
+            var items = [];
+            for (var j = 0; j < rawItems.length; j++) {
+                var v = rawItems[j];
+                if (!v || !v.name || v.selling === true) continue;
+                var obj = seen[v.name];
+                if (!obj) {
+                    obj = {
+                        name: v.name,
+                        title: v.portugueseTitle || v.portuguese_title || v.name.replace(/\./g, " "),
+                        time: Number(v.time || 0) || 0
+                    };
+                    seen[v.name] = obj;
+                    all.push(obj);
+                } else if (v.time && !obj.time) {
+                    obj.time = Number(v.time) || 0;
+                }
+                items.push(obj);
+            }
+            if (items.length) cats.push({ title: title, items: items });
+        }
+        this.vodCategories = cats;
+        this.vodAll = all;
+        this.vodLoaded = true;
+        this.vodGroup = 0;
+        this.vodTile = {};
+    },
+
+    renderVod: function() {
+        var empty = $("vodEmpty");
+        if (this.vodLoading) {
+            setText($("vodInfo"), "Carregando cat\u00E1logo de filmes...");
+            setText(empty, "Carregando filmes...");
+            empty.style.display = "block";
+            for (var r0 = 0; r0 < 3; r0++) this.vodPool.rows[r0].el.style.visibility = "hidden";
+            return;
+        }
+        var cats = this.vodCategories;
+        if (!cats.length) {
+            setText($("vodInfo"), "Nenhum filme dispon\u00EDvel");
+            setText(empty, "Nenhum filme encontrado nesta conta.");
+            empty.style.display = "block";
+            for (var r1 = 0; r1 < 3; r1++) this.vodPool.rows[r1].el.style.visibility = "hidden";
+            return;
+        }
+        empty.style.display = "none";
+        var g = this.vodGroup;
+        if (g >= cats.length) g = this.vodGroup = 0;
+        var idx = this.windowClamp(cats.length, g, 3, 1);
+        var focusOn = this.guideFocus === "VIEW" && !this.vodDetailOpen;
+        setText($("vodInfo"), cats.length + " categorias \u00B7 " + this.vodAll.length + " filmes \u00B7 Qualidade: " + VideoPlayer.qualityLabel(this.vodQuality) + " \u00B7 \u00C1udio: " + this.vodAudioLabel(this.vodAudio));
+
+        for (var r = 0; r < 3; r++) {
+            var row = this.vodPool.rows[r];
+            var gi = idx[r];
+            row.group = gi;
+            if (gi === null) {
+                row.el.style.visibility = "hidden";
+                continue;
+            }
+            row.el.style.visibility = "visible";
+            var cat = cats[gi];
+            var list = cat.items;
+            row.title.data = cat.title + "  ";
+            row.count.data = list.length + " t\u00EDtulos";
+            var sel = this.vodTile[gi] || 0;
+            if (sel >= list.length) sel = this.vodTile[gi] = 0;
+            var tIdx = this.windowClamp(list.length, sel, 6, 2);
+            for (var t = 0; t < 6; t++) {
+                var tile = row.tiles[t];
+                var ci = tIdx[t];
+                tile.key = ci;
+                if (ci === null) {
+                    tile.el.style.visibility = "hidden";
+                    continue;
+                }
+                var mv = list[ci];
+                tile.el.style.visibility = "visible";
+                tile.name.data = mv.title;
+                setImg(tile.img, this.vodPosterUrl(mv.name, 120, 170));
+                toggleClass(tile.el, "focused", focusOn && gi === g && ci === sel);
+            }
+        }
+    },
+
+    openVodSearch: function() {
+        this.searchMode = "VOD";
+        this.searchQuery = "";
+        this.searchResults = [];
+        this.searchZone = "KB";
+        this.setView("search");
+        this.guideFocus = "VIEW";
+        if (!this.vodLoaded) this.loadVod();
+        this.renderSearch();
+    },
+
+    vodAudioLabel: function(a) {
+        return a === "orig" ? "Original" : "Dublado";
+    },
+
+    buildVodUrl: function(ep, startSec) {
+        if (this.bridgeBase && ep && ep.name) {
+            var u = this.bridgeBase + "/vod/playlist.m3u8?vod=" + encodeURIComponent(ep.name) +
+                "&q=" + encodeURIComponent(this.vodQuality || "720p") +
+                "&a=" + encodeURIComponent(this.vodAudio || "dub");
+            if (startSec && startSec > 5) u += "&ss=" + Math.floor(startSec);
+            return u + "&t=" + encodeURIComponent(this.token);
+        }
+        var base = /^https?:\/\//.test(ep.playlist) ? ep.playlist : this.server + ep.playlist;
+        return this.withToken(base, this.token);
+    },
+
+    // Pede ao servidor local para ja baixar e remuxar em RAM os primeiros 3 segmentos do filme
+    // enquanto o usuario le a sinopse na tela de detalhes (inicio quase instantaneo na TV)
+    prewarmVod: function(ep, startSec) {
+        if (!this.bridgeBase || !ep || !ep.name || !this.token) return;
+        var u = this.bridgeBase + "/vod/warm?vod=" + encodeURIComponent(ep.name) +
+            "&q=" + encodeURIComponent(this.vodQuality || "720p") +
+            "&a=" + encodeURIComponent(this.vodAudio || "dub");
+        if (startSec && startSec > 5) u += "&ss=" + Math.floor(startSec);
+        u += "&t=" + encodeURIComponent(this.token);
+        Http.request("GET", u, {}, null, 15000, function() {});
+    },
+
+    getVodCurrentSec: function() {
+        if (this.vodSeekTarget !== null) return this.vodSeekTarget;
+        return (this.vodBaseSec || 0) + VideoPlayer.getTimeSec();
+    },
+
+    openVodAt: function(ep, startSec) {
+        if (!ep) return;
+        var sec = Math.max(0, Math.floor(startSec || 0));
+        var useSlice = !!(this.bridgeBase && ep.name);
+        this.vodBaseSec = useSlice ? sec : 0;
+        this.vodSeekTarget = null;
+        if (this.vodSeekTimer) { clearTimeout(this.vodSeekTimer); this.vodSeekTimer = null; }
+        var url = this.buildVodUrl(ep, sec);
+        if (this.playingVod) this.playingVod.url = url;
+        // Se a playlist ja vem fatiada pelo servidor (?ss=), o player comeca do 0 da fatia!
+        VideoPlayer.play(url, useSlice ? 0 : sec, this.vodQuality);
+    },
+
+    handleVodKey: function(k) {
+        var a = k.action;
+        if (a === "BLUE") { this.openVodSearch(); return true; }
+        if (a === "GREEN") { this.viewToMenu(); return true; }
+        if (a === "YELLOW") {
+            this.cycleVodQuality(1);
+            this.toast("Qualidade padr\u00E3o: " + VideoPlayer.qualityLabel(this.vodQuality));
+            this.renderVod();
+            return true;
+        }
+        var cats = this.vodCategories;
+        if (!cats.length) {
+            if (a === "LEFT" || a === "RETURN") { this.viewToMenu(); return true; }
+            return false;
+        }
+        var g = this.vodGroup;
+        var list = cats[g].items;
+        var sel = this.vodTile[g] || 0;
+        if (a === "UP") this.vodGroup = (g - 1 + cats.length) % cats.length;
+        else if (a === "DOWN") this.vodGroup = (g + 1) % cats.length;
+        else if (a === "RIGHT") this.vodTile[g] = (sel + 1) % list.length;
+        else if (a === "LEFT") {
+            if (sel === 0) { this.viewToMenu(); return true; }
+            this.vodTile[g] = sel - 1;
+        } else if (a === "ENTER" || a === "RED") {
+            this.vodReturnView = "vod";
+            this.openSelectedVod();
+            return true;
+        } else if (a === "RETURN") {
+            this.viewToMenu();
+            return true;
+        } else {
+            return false;
+        }
+        this.renderVod();
+        return true;
+    },
+
+    openSelectedVod: function() {
+        var cat = this.vodCategories[this.vodGroup];
+        var item = cat && cat.items[this.vodTile[this.vodGroup] || 0];
+        if (item) this.openVodDetail(item);
+    },
+
+    extractVodEpisodes: function(data, fallbackItem) {
+        var eps = [];
+        if (data && data.playlist) {
+            var md = data.metadata || {};
+            eps.push({
+                name: data.name || fallbackItem.name,
+                title: md.portugueseTitle || fallbackItem.title,
+                playlist: data.playlist,
+                duration: Number(data.video_duration || 0) || 0,
+                watchingTime: Number(data.watching_time || fallbackItem.time || 0) || 0,
+                ageRating: Number(md.ageRating || 0) || 0
+            });
+            return eps;
+        }
+        if (data && data.seasons) {
+            var sKeys = [];
+            for (var sk in data.seasons) if (data.seasons.hasOwnProperty(sk)) sKeys.push(sk);
+            sKeys.sort(function(a, b) { return Number(a) - Number(b); });
+            for (var si = 0; si < sKeys.length; si++) {
+                var sObj = data.seasons[sKeys[si]];
+                var eKeys = [];
+                for (var ek in sObj) if (sObj.hasOwnProperty(ek)) eKeys.push(ek);
+                eKeys.sort(function(a, b) { return Number(a) - Number(b); });
+                for (var ei = 0; ei < eKeys.length; ei++) {
+                    var ep = sObj[eKeys[ei]];
+                    if (!ep || !ep.playlist) continue;
+                    var emd = ep.metadata || {};
+                    var epLabel = emd.portugueseTitleEpisode || emd.portugueseTitle || ep.name;
+                    if (Number(sKeys[si]) > 0 || Number(eKeys[ei]) > 0) {
+                        epLabel = "T" + sKeys[si] + "E" + eKeys[ei] + " - " + epLabel;
+                    }
+                    eps.push({
+                        name: ep.name,
+                        title: epLabel,
+                        playlist: ep.playlist,
+                        duration: Number(ep.video_duration || 0) || 0,
+                        watchingTime: Number(ep.watching_time || 0) || 0,
+                        ageRating: Number(emd.ageRating || data.ageRating || 0) || 0
+                    });
+                }
+            }
+        }
+        return eps;
+    },
+
+    openVodDetail: function(item) {
+        if (!item || !this.server || !this.token) return;
+        var email = this.vodEmail || Store.get("PLAYCHANNEL_EMAIL", "");
+        if (!email) { this.toast("Conta sem email VOD."); return; }
+        this.vodDetailOpen = true;
+        this.vodDetailItem = item;
+        this.vodDetailMeta = null;
+        this.vodDetailActions = [{ label: "Carregando informa\u00E7\u00F5es...", action: "none" }, { label: "Voltar", action: "back" }];
+        this.vodDetailSel = 0;
+        this.guideFocus = "VIEW";
+        this.applyView();
+        this.renderVodDetail();
+
+        var self = this;
+        var url = this.server + "/app/metadata/" + encodeURIComponent(email) + "/1/" + encodeURIComponent(item.name) + "?t=" + encodeURIComponent(this.token);
+        Http.request("GET", url, { "Accept": "application/json", "x-app-type": "app" }, null, 20000, function(status, text) {
+            if (!self.vodDetailOpen || self.vodDetailItem !== item) return;
+            var data = null;
+            try { data = JSON.parse(text); } catch (e) {}
+            if (status !== 200 || !data) {
+                self.vodDetailActions = [{ label: "Conte\u00FAdo indispon\u00EDvel (HTTP " + status + ")", action: "none" }, { label: "Voltar", action: "back" }];
+                self.vodDetailSel = 1;
+                self.renderVodDetail();
+                return;
+            }
+            self.vodDetailMeta = data;
+            var eps = self.extractVodEpisodes(data, item);
+            var actions = [];
+            var posMap = self.getVodPosMap();
+            if (eps.length === 1) {
+                var ep = eps[0];
+                var saved = (posMap[ep.name] && posMap[ep.name].t) || ep.watchingTime || 0;
+                if (saved > 15) {
+                    actions.push({ label: "CONTINUAR (" + self.fmtHMS(saved) + ")", action: "play", ep: ep, startSec: saved });
+                    actions.push({ label: "ASSISTIR DO IN\u00CDCIO", action: "play", ep: ep, startSec: 0 });
+                } else {
+                    actions.push({ label: "ASSISTIR", action: "play", ep: ep, startSec: 0 });
+                }
+            } else if (eps.length > 1) {
+                for (var i = 0; i < eps.length; i++) {
+                    var epos = (posMap[eps[i].name] && posMap[eps[i].name].t) || eps[i].watchingTime || 0;
+                    actions.push({
+                        label: eps[i].title + (epos > 15 ? " (" + self.fmtHMS(epos) + ")" : ""),
+                        action: "play",
+                        ep: eps[i],
+                        startSec: epos
+                    });
+                }
+            } else {
+                actions.push({ label: "V\u00EDdeo indispon\u00EDvel no momento", action: "none" });
+            }
+            if (eps.length) {
+                actions.push({ label: "Qualidade: " + VideoPlayer.qualityLabel(self.vodQuality) + "  (\u25C0 \u25B6 ou C)", action: "quality" });
+                actions.push({ label: "\u00C1udio: " + self.vodAudioLabel(self.vodAudio) + "  (\u25C0 \u25B6 ou D)", action: "audio" });
+            }
+            actions.push({ label: "Voltar", action: "back" });
+            self.vodDetailActions = actions;
+            self.vodDetailSel = 0;
+            self.renderVodDetail();
+            // Pre-carrega em RAM os 3 primeiros segmentos do botao principal (Continuar / Assistir)
+            if (actions.length && actions[0].action === "play" && actions[0].ep) {
+                self.prewarmVod(actions[0].ep, actions[0].startSec || 0);
+            }
+        });
+    },
+
+    closeVodDetail: function() {
+        this.vodDetailOpen = false;
+        this.vodDetailItem = null;
+        this.vodDetailMeta = null;
+        this.setView(this.vodReturnView || "vod");
+        this.guideFocus = "VIEW";
+        this.renderView();
+    },
+
+    renderVodDetail: function() {
+        var item = this.vodDetailItem;
+        if (!item) return;
+        var data = this.vodDetailMeta;
+        var md = (data && data.metadata) || data || {};
+        setImg($("vodDetPoster"), this.vodPosterUrl(item.name, 200, 284));
+        setText($("vodDetTitle"), md.portugueseTitle || item.title);
+        setText($("vodDetOrig"), md.originalTitle && md.originalTitle !== md.portugueseTitle ? md.originalTitle : "");
+
+        var metaParts = [];
+        if (md.year) metaParts.push(String(md.year));
+        var dur = Number((data && data.video_duration) || 0);
+        if (dur > 0) metaParts.push(this.fmtDuration(dur * 1000));
+        if (md.ageRating) metaParts.push(md.ageRating + "+");
+        if (md.audio) metaParts.push(md.audio === "ORIG-DUB" ? "Dublado / Original" : md.audio);
+        setText($("vodDetMeta"), metaParts.join("  \u00B7  "));
+
+        var gNames = [];
+        if (md.genres && md.genres.length) {
+            for (var gi = 0; gi < md.genres.length; gi++) {
+                gNames.push(typeof md.genres[gi] === "string" ? md.genres[gi] : (md.genres[gi].name || ""));
+            }
+        }
+        setText($("vodDetGenres"), gNames.length ? gNames.join(", ") : "");
+        var desc = md.synopsisSummary || md.synopsis || (data ? "Sem sinopse dispon\u00EDvel." : "Carregando...");
+        setText($("vodDetDesc"), desc.length > 360 ? desc.substring(0, 357) + "..." : desc);
+
+        var box = $("vodDetBtns");
+        box.innerHTML = "";
+        var actions = this.vodDetailActions;
+        var visible = 5;
+        var start = actions.length > visible ? Math.max(0, Math.min(this.vodDetailSel - 2, actions.length - visible)) : 0;
+        var self = this;
+        for (var i = 0; i < visible && start + i < actions.length; i++) {
+            (function(idx) {
+                var act = actions[idx];
+                var btn = document.createElement("div");
+                btn.className = "vdet-btn" + (idx === self.vodDetailSel ? " focused" : "");
+                setText(btn, act.label);
+                btn.onclick = function() { self.vodDetailSel = idx; self.activateVodDetailAction(); };
+                box.appendChild(btn);
+            })(start + i);
+        }
+    },
+
+    cycleVodQuality: function(delta) {
+        var list = VideoPlayer.QUALITY_LIST;
+        var idx = 0;
+        for (var i = 0; i < list.length; i++) {
+            if (list[i] === this.vodQuality) { idx = i; break; }
+        }
+        this.vodQuality = list[(idx + (delta || 1) + list.length) % list.length];
+        Store.set("PLAYCHANNEL_VOD_QUALITY", this.vodQuality);
+        for (var j = 0; j < this.vodDetailActions.length; j++) {
+            if (this.vodDetailActions[j].action === "quality") {
+                this.vodDetailActions[j].label = "Qualidade: " + VideoPlayer.qualityLabel(this.vodQuality) + "  (\u25C0 \u25B6 ou C)";
+            }
+        }
+        if (this.vodDetailOpen) {
+            this.renderVodDetail();
+            if (this.vodDetailActions.length && this.vodDetailActions[0].action === "play" && this.vodDetailActions[0].ep) {
+                this.prewarmVod(this.vodDetailActions[0].ep, this.vodDetailActions[0].startSec || 0);
+            }
+        }
+    },
+
+    toggleVodAudio: function() {
+        this.vodAudio = this.vodAudio === "orig" ? "dub" : "orig";
+        Store.set("PLAYCHANNEL_VOD_AUDIO", this.vodAudio);
+        for (var j = 0; j < this.vodDetailActions.length; j++) {
+            if (this.vodDetailActions[j].action === "audio") {
+                this.vodDetailActions[j].label = "\u00C1udio: " + this.vodAudioLabel(this.vodAudio) + "  (\u25C0 \u25B6 ou D)";
+            }
+        }
+        if (this.vodDetailOpen) {
+            this.renderVodDetail();
+            if (this.vodDetailActions.length && this.vodDetailActions[0].action === "play" && this.vodDetailActions[0].ep) {
+                this.prewarmVod(this.vodDetailActions[0].ep, this.vodDetailActions[0].startSec || 0);
+            }
+        }
+    },
+
+    activateVodDetailAction: function() {
+        var act = this.vodDetailActions[this.vodDetailSel];
+        if (!act || act.action === "none") return;
+        if (act.action === "back") { this.closeVodDetail(); return; }
+        if (act.action === "quality") { this.cycleVodQuality(1); return; }
+        if (act.action === "audio") { this.toggleVodAudio(); return; }
+        if (act.action === "play" && act.ep) this.playVodEpisode(act.ep, act.startSec || 0);
+    },
+
+    handleVodDetailKey: function(k) {
+        var a = k.action;
+        var n = this.vodDetailActions.length;
+        var cur = this.vodDetailActions[this.vodDetailSel];
+        if (cur && cur.action === "quality" && (a === "LEFT" || a === "RIGHT")) {
+            this.cycleVodQuality(a === "RIGHT" ? 1 : -1);
+            return true;
+        }
+        if (cur && cur.action === "audio" && (a === "LEFT" || a === "RIGHT")) {
+            this.toggleVodAudio();
+            return true;
+        }
+        if (a === "RED") {
+            // Botao A (vermelho): inicia direto a acao principal (Continuar / Assistir)
+            for (var i = 0; i < n; i++) {
+                if (this.vodDetailActions[i].action === "play") {
+                    this.vodDetailSel = i;
+                    this.activateVodDetailAction();
+                    return true;
+                }
+            }
+            return true;
+        }
+        if (a === "GREEN") { this.closeVodDetail(); return true; }
+        if (a === "YELLOW") { this.cycleVodQuality(1); return true; }
+        if (a === "BLUE") { this.toggleVodAudio(); return true; }
+        if (a === "UP") { if (this.vodDetailSel > 0) this.vodDetailSel--; }
+        else if (a === "DOWN") { if (this.vodDetailSel < n - 1) this.vodDetailSel++; }
+        else if (a === "ENTER") { this.activateVodDetailAction(); return true; }
+        else if (a === "RETURN" || a === "LEFT") { this.closeVodDetail(); return true; }
+        else return false;
+        this.renderVodDetail();
+        return true;
+    },
+
+    playVodEpisode: function(ep, startSec) {
+        if (!ep || !ep.playlist) return;
+        if (ep.ageRating >= 18 && !this.isAdultUnlocked) {
+            var self = this;
+            this.promptPin(function() { self.playVodEpisode(ep, startSec); });
+            return;
+        }
+        var sec = Math.max(0, Math.floor(startSec || 0));
+        this.playingVod = {
+            ep: ep,
+            name: ep.name,
+            title: ep.title,
+            url: "",
+            duration: ep.duration || 0
+        };
+        this.vodLastSaveSec = sec;
+        this.setFullscreen(true);
+        this.openVodAt(ep, sec);
+        this.showVodOsd();
+    },
+
+    reopenVodAtCurrentPos: function() {
+        if (!this.playingVod || !this.playingVod.ep) return;
+        var pos = this.getVodCurrentSec();
+        this.openVodAt(this.playingVod.ep, pos);
+        this.showVodOsd();
+    },
+
+    // Seek agrupado via playlist fatiada no servidor: varios toques rapidos movem a barra
+    // na hora e so fazem 1 pedido ao servidor 600ms depois (instantaneo na TV antiga)
+    seekVod: function(deltaSec) {
+        if (!this.playingVod) return;
+        var dur = this.playingVod.duration || VideoPlayer.getDurationSec() || 0;
+        var cur = this.getVodCurrentSec();
+        var next = Math.max(0, cur + deltaSec);
+        if (dur > 10) next = Math.min(dur - 5, next);
+        if (this.bridgeBase && this.playingVod.ep && this.playingVod.ep.name) {
+            this.vodSeekTarget = Math.floor(next);
+            this.showVodOsd(true);
+            var self = this;
+            if (this.vodSeekTimer) clearTimeout(this.vodSeekTimer);
+            this.vodSeekTimer = setTimeout(function() {
+                self.vodSeekTimer = null;
+                if (!self.playingVod || self.vodSeekTarget === null) return;
+                var target = self.vodSeekTarget;
+                self.openVodAt(self.playingVod.ep, target);
+                self.showVodOsd();
+            }, 600);
+            return;
+        }
+        VideoPlayer.seek(deltaSec);
+        this.showVodOsd();
+    },
+
+    stopVodPlayback: function() {
+        if (!this.playingVod) return;
+        if (this.vodSeekTimer) { clearTimeout(this.vodSeekTimer); this.vodSeekTimer = null; }
+        var sec = this.getVodCurrentSec();
+        var dur = this.playingVod.duration || VideoPlayer.getDurationSec() || 0;
+        this.saveVodPos(this.playingVod.name, sec, dur);
+        this.playingVod = null;
+        this.vodBaseSec = 0;
+        this.vodSeekTarget = null;
+        if (this.vodOsdTimer) { clearTimeout(this.vodOsdTimer); this.vodOsdTimer = null; }
+        VideoPlayer.stop();
+        this.setFullscreen(false);
+        if (this.vodDetailOpen && this.vodDetailItem) this.openVodDetail(this.vodDetailItem);
+    },
+
+    showVodOsd: function(persist) {
+        if (!this.playingVod) return;
+        var sec = this.getVodCurrentSec();
+        var dur = this.playingVod.duration || VideoPlayer.getDurationSec() || 0;
+        var st = this.vodSeekTarget !== null ? "PULANDO..." : (VideoPlayer.state === "PAUSED" ? "PAUSADO" : "REPRODUZINDO");
+        setText($("vodOsdState"), st + "  \u00B7  " + VideoPlayer.qualityLabel(this.vodQuality) + "  \u00B7  " + this.vodAudioLabel(this.vodAudio));
+        setText($("vodOsdTitle"), this.playingVod.title || "");
+        setText($("vodOsdTime"), this.fmtHMS(sec) + (dur > 0 ? " / " + this.fmtHMS(dur) : ""));
+        var pct = dur > 0 ? Math.max(0, Math.min(1, sec / dur)) : 0;
+        $("vodOsdFill").style.width = Math.round(1160 * pct) + "px";
+        $("vodOsd").style.display = "block";
+        if (this.vodOsdTimer) clearTimeout(this.vodOsdTimer);
+        if (!persist && VideoPlayer.state !== "PAUSED") {
+            this.vodOsdTimer = setTimeout(function() { $("vodOsd").style.display = "none"; }, 5000);
+        }
+    },
+
+    onVodTimeUpdate: function() {
+        if (!this.playingVod || this.vodSeekTarget !== null) return;
+        var sec = this.getVodCurrentSec();
+        var dur = this.playingVod.duration || VideoPlayer.getDurationSec() || 0;
+        if (Math.abs(sec - this.vodLastSaveSec) >= 15) {
+            this.vodLastSaveSec = sec;
+            this.saveVodPos(this.playingVod.name, sec, dur);
+        }
+        if ($("vodOsd").style.display !== "none") {
+            setText($("vodOsdTime"), this.fmtHMS(sec) + (dur > 0 ? " / " + this.fmtHMS(dur) : ""));
+            var pct = dur > 0 ? Math.max(0, Math.min(1, sec / dur)) : 0;
+            $("vodOsdFill").style.width = Math.round(1160 * pct) + "px";
+        }
+    },
+
+    onPlaybackEnded: function() {
+        if (!this.playingVod) return;
+        this.saveVodPos(this.playingVod.name, 0, this.playingVod.duration || 0);
+        this.toast("Filme encerrado.");
+        this.stopVodPlayback();
+    },
+
+    handleVodFullscreenKey: function(k) {
+        var a = k.action;
+        if (a === "RETURN" || a === "STOP" || a === "GREEN") { this.stopVodPlayback(); return true; }
+        if (a === "ENTER" || a === "PAUSE" || a === "PLAY" || a === "RED") {
+            VideoPlayer.togglePause();
+            this.showVodOsd(VideoPlayer.state === "PAUSED");
+            return true;
+        }
+        if (a === "LEFT" || a === "RW") { this.seekVod(-30); return true; }
+        if (a === "RIGHT" || a === "FF") { this.seekVod(30); return true; }
+        if (a === "CH_UP") { this.seekVod(300); return true; }
+        if (a === "CH_DOWN") { this.seekVod(-300); return true; }
+        if (a === "INFO" || a === "UP" || a === "DOWN") { this.showVodOsd(); return true; }
+        if (a === "YELLOW") {
+            this.cycleVodQuality(1);
+            this.toast("Qualidade: " + VideoPlayer.qualityLabel(this.vodQuality));
+            if (this.bridgeBase) this.reopenVodAtCurrentPos();
+            else { VideoPlayer.setQuality(this.vodQuality); this.showVodOsd(); }
+            return true;
+        }
+        if (a === "BLUE") {
+            this.toggleVodAudio();
+            this.toast("\u00C1udio: " + this.vodAudioLabel(this.vodAudio));
+            if (this.bridgeBase) this.reopenVodAtCurrentPos();
+            else {
+                var track = VideoPlayer.nextAudioTrack();
+                if (track) this.toast("\u00C1udio: " + track.name);
+                this.showVodOsd();
+            }
+            return true;
+        }
+        return false;
     },
 
     // ---------------- Troca da senha do controle parental ----------------

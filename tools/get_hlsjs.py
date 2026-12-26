@@ -4,7 +4,7 @@ A TV usa o player de hardware e o build.py nao inclui este arquivo no pacote."""
 import os
 import urllib.request
 
-URL = "https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.light.min.js"
+URL = "https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"
 DEST = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "widget", "js", "hls.light.min.js")
 
 with urllib.request.urlopen(URL, timeout=30) as r, open(DEST, "wb") as f:
